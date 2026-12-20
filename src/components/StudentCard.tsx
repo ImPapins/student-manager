@@ -60,8 +60,26 @@ export const StudentCard: React.FC<StudentCardProps> = ({
       </button>
 
       {/* Profile info */}
-      <div className="flex-1 flex flex-col items-center justify-center mt-7">
-        <span className="font-bold text-slate-800 text-lg sm:text-2xl tracking-tight leading-none mb-1">{student.name}</span>
+      <div className="flex-1 flex flex-col items-center justify-center mt-7 gap-2 min-w-0">
+        <span className="font-bold text-slate-800 text-lg sm:text-2xl tracking-tight leading-none">{student.name}</span>
+        {student.tags && student.tags.length > 0 && (
+          <div className="flex flex-wrap items-center justify-center gap-1 max-w-full px-0.5">
+            {student.tags.slice(0, 3).map((tag) => (
+              <span
+                key={tag}
+                title={`#${tag}`}
+                className="text-[10px] leading-tight font-bold px-1.5 py-0.5 rounded-md bg-indigo-50 text-indigo-700 border border-indigo-100 max-w-full truncate"
+              >
+                #{tag}
+              </span>
+            ))}
+            {student.tags.length > 3 && (
+              <span className="text-[10px] leading-tight font-bold px-1.5 py-0.5 rounded-md bg-slate-100 text-slate-500 border border-slate-200">
+                +{student.tags.length - 3}
+              </span>
+            )}
+          </div>
+        )}
       </div>
 
       {/* Class Dropdown */}

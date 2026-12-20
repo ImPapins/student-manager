@@ -12,6 +12,7 @@ export interface Student {
   lessons?: { [monthKey: string]: { [day: string]: string } }; // monthKey ("YYYY-M") -> day -> classId
   baseDate?: string; // Base date for lesson counting (e.g., "YYYY-MM-DD")
   unavailables?: { [monthKey: string]: number[] }; // Days the student cannot attend
+  tags?: string[]; // Custom tags assigned to the student
 }
 
 export interface MainSelections {

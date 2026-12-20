@@ -34,6 +34,7 @@ export interface CloudUserData {
   students: any[];
   classes: any[];
   mainSelections: Record<string, any>;
+  tags?: string[];
   updatedAt: string;
 }
 

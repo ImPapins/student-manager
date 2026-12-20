@@ -23,7 +23,8 @@ import {
   User,
   Eye,
   EyeOff,
-  GraduationCap
+  GraduationCap,
+  Tag
 } from "lucide-react";
 import { ClassGroup, Student, MainSelections } from "./types";
 import { StudentCard } from "./components/StudentCard";
@@ -37,17 +38,61 @@ import {
 } from "./firebase";
 
 const STORAGE_KEY = "studentManagerData";
+const MAX_TAG_LENGTH = 20;
+
+const normalizeTagName = (raw: string): string => {
+  return raw.trim().replace(/^#+/, "").trim().slice(0, MAX_TAG_LENGTH);
+};
+
+const findMatchingTag = (list: string[], candidate: string): string | undefined => {
+  const lower = candidate.toLowerCase();
+  return list.find((t) => t.toLowerCase() === lower);
+};
+
+const mergeUniqueTags = (baseTags: unknown, studentsList: Student[]): string[] => {
+  const result: string[] = [];
+  const seen = new Set<string>();
+  const addTag = (raw: unknown) => {
+    if (typeof raw !== "string") return;
+    const cleaned = normalizeTagName(raw);
+    if (!cleaned) return;
+    const key = cleaned.toLowerCase();
+    if (!seen.has(key)) {
+      seen.add(key);
+      result.push(cleaned);
+    }
+  };
+  if (Array.isArray(baseTags)) {
+    baseTags.forEach(addTag);
+  }
+  studentsList.forEach((s) => {
+    if (Array.isArray(s.tags)) {
+      s.tags.forEach(addTag);
+    }
+  });
+  return result;
+};
 const SELECTABLE_COLORS = [
-  { name: "빨강", color: "#ef4444" },
-  { name: "주황", color: "#f97316" },
-  { name: "노랑", color: "#f59e0b" },
-  { name: "연두", color: "#84cc16" },
-  { name: "초록", color: "#10b981" },
-  { name: "하늘", color: "#06b6d4" },
-  { name: "파랑", color: "#3b82f6" },
-  { name: "보라", color: "#8b5cf6" },
-  { name: "분홍", color: "#ec4899" },
-  { name: "갈색", color: "#783c1d" }
+  { name: "코랄 오렌지", color: "#ff6b4a" },
+  { name: "살구 피치", color: "#fb923c" },
+  { name: "망고 옐로우", color: "#f59e0b" },
+  { name: "골드 카라멜", color: "#ca8a04" },
+  { name: "레몬 노랑", color: "#eab308" },
+  { name: "새싹 연두", color: "#84cc16" },
+  { name: "애플 초록", color: "#22c55e" },
+  { name: "에메랄드", color: "#10b981" },
+  { name: "산뜻 민트", color: "#14b8a6" },
+  { name: "오션 청록", color: "#0d9488" },
+  { name: "아쿠아 하늘", color: "#06b6d4" },
+  { name: "스카이 블루", color: "#38bdf8" },
+  { name: "마린 파랑", color: "#3b82f6" },
+  { name: "라벤더 블루", color: "#6366f1" },
+  { name: "로열 인디고", color: "#4f46e5" },
+  { name: "라일락 보라", color: "#a855f7" },
+  { name: "네온 퍼플", color: "#d946ef" },
+  { name: "솜사탕 분홍", color: "#f472b6" },
+  { name: "체리 핑크", color: "#f43f5e" },
+  { name: "딥 베리", color: "#be185d" }
 ];
 
 const CLASS_COLOR_PALETTE = SELECTABLE_COLORS.map(c => c.color);
@@ -74,8 +119,18 @@ export default function App() {
   const [newClassName, setNewClassName] = useState<string>("");
   const [classSelectionFilter, setClassSelectionFilter] = useState<string>("");
 
+  // Tag states
+  const [tags, setTags] = useState<string[]>([]);
+  const [newTagInput, setNewTagInput] = useState<string>("");
+  const [newStudentTags, setNewStudentTags] = useState<string[]>([]);
+  const [newStudentTagInput, setNewStudentTagInput] = useState<string>("");
+  const [selectedTagFilter, setSelectedTagFilter] = useState<string>("");
+  const [studentModalTagInput, setStudentModalTagInput] = useState<string>("");
+  const [isBulkTagModalOpen, setIsBulkTagModalOpen] = useState<boolean>(false);
+  const [bulkNewTagInput, setBulkNewTagInput] = useState<string>("");
+
   // Save states
-  const [saveStatus, setSaveStatus] = useState<"idle" | "saved">("idle");
+  const [saveStatus, setSaveStatus] = useState<"idle" | "saved" | "saving" | "local-only">("idle");
   const [lastSavedTime, setLastSavedTime] = useState<string>("");
 
   // Main Calendar state
@@ -125,9 +180,10 @@ export default function App() {
     return JSON.stringify({
       students,
       mainSelections,
-      classes
+      classes,
+      tags
     });
-  }, [students, mainSelections, classes]);
+  }, [students, mainSelections, classes, tags]);
 
   const hasUnsavedChanges = useMemo(() => {
     if (!currentUser) return false;
@@ -153,6 +209,7 @@ export default function App() {
 
   // Set default class ID for adding lesson when opening a student's calendar modal
   useEffect(() => {
+    setStudentModalTagInput("");
     if (activeStudentId) {
       const activeStudent = students.find((s) => s.id === activeStudentId);
       if (activeStudent) {
@@ -172,6 +229,8 @@ export default function App() {
       setStudents([]);
       setClasses(DEFAULT_CLASSES);
       setMainSelections({});
+      setTags([]);
+      setSelectedTagFilter("");
       setLastSavedState("");
       return;
     }
@@ -183,29 +242,42 @@ export default function App() {
       const raw = localStorage.getItem(userStorageKey);
       if (raw) {
         localData = JSON.parse(raw);
-        setStudents(localData.students || []);
-        setClasses(localData.classes || DEFAULT_CLASSES);
-        setMainSelections(localData.mainSelections || {});
+        const loadedStudents = localData.students || [];
+        const loadedClasses = localData.classes || DEFAULT_CLASSES;
+        const loadedMainSelections = localData.mainSelections || {};
+        const loadedTags = mergeUniqueTags(localData.tags, loadedStudents);
+        setStudents(loadedStudents);
+        setClasses(loadedClasses);
+        setMainSelections(loadedMainSelections);
+        setTags(loadedTags);
         setLastSavedState(JSON.stringify({
-          students: localData.students || [],
-          mainSelections: localData.mainSelections || {},
-          classes: localData.classes || DEFAULT_CLASSES
+          students: loadedStudents,
+          mainSelections: loadedMainSelections,
+          classes: loadedClasses,
+          tags: loadedTags
         }));
       } else {
         // Try migrating legacy data
         const legacyRaw = localStorage.getItem(STORAGE_KEY);
         if (legacyRaw) {
           localData = JSON.parse(legacyRaw);
-          setStudents(localData.students || []);
-          setClasses(localData.classes || DEFAULT_CLASSES);
-          setMainSelections(localData.mainSelections || {});
+          const loadedStudents = localData.students || [];
+          const loadedClasses = localData.classes || DEFAULT_CLASSES;
+          const loadedMainSelections = localData.mainSelections || {};
+          const loadedTags = mergeUniqueTags(localData.tags, loadedStudents);
+          setStudents(loadedStudents);
+          setClasses(loadedClasses);
+          setMainSelections(loadedMainSelections);
+          setTags(loadedTags);
           setLastSavedState(JSON.stringify({
-            students: localData.students || [],
-            mainSelections: localData.mainSelections || {},
-            classes: localData.classes || DEFAULT_CLASSES
+            students: loadedStudents,
+            mainSelections: loadedMainSelections,
+            classes: loadedClasses,
+            tags: loadedTags
           }));
         } else {
           setClasses(DEFAULT_CLASSES);
+          setTags([]);
         }
       }
     } catch (e) {
@@ -218,14 +290,21 @@ export default function App() {
       try {
         const cloudData = await loadCloudData(currentUser);
         if (cloudData) {
-          setStudents(cloudData.students || []);
-          setClasses(cloudData.classes || DEFAULT_CLASSES);
-          setMainSelections(cloudData.mainSelections || {});
+          const loadedStudents = cloudData.students || [];
+          const loadedClasses = cloudData.classes || DEFAULT_CLASSES;
+          const loadedMainSelections = cloudData.mainSelections || {};
+          const loadedTags = mergeUniqueTags(cloudData.tags, loadedStudents);
+
+          setStudents(loadedStudents);
+          setClasses(loadedClasses);
+          setMainSelections(loadedMainSelections);
+          setTags(loadedTags);
           
           const fullData = {
-            students: cloudData.students || [],
-            mainSelections: cloudData.mainSelections || {},
-            classes: cloudData.classes || DEFAULT_CLASSES
+            students: loadedStudents,
+            mainSelections: loadedMainSelections,
+            classes: loadedClasses,
+            tags: loadedTags
           };
           setLastSavedState(JSON.stringify(fullData));
           
@@ -235,10 +314,12 @@ export default function App() {
         } else {
           // If no cloud data exists yet but we have local data, automatically upload it
           if (localData) {
+            const loadedStudents = localData.students || [];
             await saveCloudData(currentUser, {
-              students: localData.students || [],
+              students: loadedStudents,
               classes: localData.classes || DEFAULT_CLASSES,
-              mainSelections: localData.mainSelections || {}
+              mainSelections: localData.mainSelections || {},
+              tags: mergeUniqueTags(localData.tags, loadedStudents)
             });
           }
         }
@@ -388,7 +469,8 @@ export default function App() {
     const dataToSave = {
       students,
       mainSelections,
-      classes
+      classes,
+      tags
     };
 
     // 1. Save locally first
@@ -517,6 +599,129 @@ export default function App() {
     }
   };
 
+  // --- Tag Management ---
+  const handleAddGlobalTag = () => {
+    const cleaned = normalizeTagName(newTagInput);
+    if (!cleaned) return;
+    if (findMatchingTag(tags, cleaned)) {
+      alert("이미 존재하는 태그입니다.");
+      return;
+    }
+    setTags([...tags, cleaned]);
+    setNewTagInput("");
+  };
+
+  const handleDeleteGlobalTag = (tagToDelete: string) => {
+    if (
+      !window.confirm(
+        `"#${tagToDelete}" 태그를 삭제하시겠습니까?\n모든 학생에게 붙어 있는 이 태그도 함께 제거됩니다.`
+      )
+    ) {
+      return;
+    }
+    setTags(tags.filter((t) => t !== tagToDelete));
+    setStudents(
+      students.map((s) => {
+        if (!s.tags || !s.tags.includes(tagToDelete)) return s;
+        const nextTags = s.tags.filter((t) => t !== tagToDelete);
+        return { ...s, tags: nextTags.length > 0 ? nextTags : undefined };
+      })
+    );
+    setNewStudentTags((prev) => prev.filter((t) => t !== tagToDelete));
+    if (selectedTagFilter === tagToDelete) {
+      setSelectedTagFilter("");
+    }
+  };
+
+  const handleToggleNewStudentTag = (tag: string) => {
+    setNewStudentTags((prev) =>
+      prev.includes(tag) ? prev.filter((t) => t !== tag) : [...prev, tag]
+    );
+  };
+
+  const handleAddTagToNewStudent = () => {
+    const cleaned = normalizeTagName(newStudentTagInput);
+    if (!cleaned) return;
+    const existing = findMatchingTag(tags, cleaned);
+    const targetTag = existing || cleaned;
+    if (!existing) {
+      setTags((prev) => [...prev, cleaned]);
+    }
+    setNewStudentTags((prev) =>
+      prev.includes(targetTag) ? prev : [...prev, targetTag]
+    );
+    setNewStudentTagInput("");
+  };
+
+  const handleToggleStudentTag = (studentId: string, tag: string) => {
+    setStudents(
+      students.map((s) => {
+        if (s.id !== studentId) return s;
+        const currentTags = s.tags || [];
+        const nextTags = currentTags.includes(tag)
+          ? currentTags.filter((t) => t !== tag)
+          : [...currentTags, tag];
+        return { ...s, tags: nextTags.length > 0 ? nextTags : undefined };
+      })
+    );
+  };
+
+  const handleAddNewTagToStudent = (studentId: string) => {
+    const cleaned = normalizeTagName(studentModalTagInput);
+    if (!cleaned) return;
+    const existing = findMatchingTag(tags, cleaned);
+    const targetTag = existing || cleaned;
+    if (!existing) {
+      setTags((prev) => [...prev, cleaned]);
+    }
+    setStudents(
+      students.map((s) => {
+        if (s.id !== studentId) return s;
+        const currentTags = s.tags || [];
+        if (currentTags.includes(targetTag)) return s;
+        return { ...s, tags: [...currentTags, targetTag] };
+      })
+    );
+    setStudentModalTagInput("");
+  };
+
+  const handleApplyTagToSelected = (tag: string) => {
+    if (selectedStudentIds.size === 0) return;
+    setStudents(
+      students.map((s) => {
+        if (!selectedStudentIds.has(s.id)) return s;
+        const currentTags = s.tags || [];
+        if (currentTags.includes(tag)) return s;
+        return { ...s, tags: [...currentTags, tag] };
+      })
+    );
+  };
+
+  const handleRemoveTagFromSelected = (tag: string) => {
+    if (selectedStudentIds.size === 0) return;
+    setStudents(
+      students.map((s) => {
+        if (!selectedStudentIds.has(s.id)) return s;
+        const currentTags = s.tags || [];
+        if (!currentTags.includes(tag)) return s;
+        const nextTags = currentTags.filter((t) => t !== tag);
+        return { ...s, tags: nextTags.length > 0 ? nextTags : undefined };
+      })
+    );
+  };
+
+  const handleAddNewTagToSelected = () => {
+    const cleaned = normalizeTagName(bulkNewTagInput);
+    if (!cleaned || selectedStudentIds.size === 0) return;
+    const existing = findMatchingTag(tags, cleaned);
+    const targetTag = existing || cleaned;
+    if (!existing) {
+      setTags((prev) => [...prev, cleaned]);
+    }
+    handleApplyTagToSelected(targetTag);
+    setBulkNewTagInput("");
+  };
+
   // --- Student Management ---
   const handleAddStudent = () => {
     const name = newStudentName.trim();
@@ -528,12 +733,15 @@ export default function App() {
       name,
       classId,
       selections: {},
-      lessons: {}
+      lessons: {},
+      ...(newStudentTags.length > 0 ? { tags: [...newStudentTags] } : {})
     };
 
     setStudents([...students, newStudent]);
     setNewStudentName("");
     setNewStudentClassId("");
+    setNewStudentTags([]);
+    setNewStudentTagInput("");
   };
 
   const handleDeleteStudent = (id: string, e: React.MouseEvent) => {
@@ -655,10 +863,31 @@ export default function App() {
   // --- Filtering & Sorting Students ---
   const getVisibleStudents = (): Student[] => {
     const query = searchQuery.trim().toLowerCase();
-    return query
-      ? students.filter((s) => s.name.toLowerCase().includes(query))
-      : students;
+    return students.filter((s) => {
+      if (query && !s.name.toLowerCase().includes(query)) return false;
+      if (selectedTagFilter === "__none__") {
+        if (s.tags && s.tags.length > 0) return false;
+      } else if (selectedTagFilter) {
+        if (!s.tags || !s.tags.includes(selectedTagFilter)) return false;
+      }
+      return true;
+    });
   };
+
+  const tagCounts = useMemo(() => {
+    const counts: Record<string, number> = {};
+    let untagged = 0;
+    students.forEach((s) => {
+      if (!s.tags || s.tags.length === 0) {
+        untagged++;
+        return;
+      }
+      s.tags.forEach((t) => {
+        counts[t] = (counts[t] || 0) + 1;
+      });
+    });
+    return { counts, untagged };
+  }, [students]);
 
   const sortedStudents = useMemo(() => {
     const list = getVisibleStudents();
@@ -677,7 +906,7 @@ export default function App() {
     } else {
       return [...list].sort((a, b) => a.name.localeCompare(b.name, "ko"));
     }
-  }, [students, classes, sortMode, searchQuery]);
+  }, [students, classes, sortMode, searchQuery, selectedTagFilter]);
 
   const studentGroupsByClass = useMemo(() => {
     if (sortMode !== "class") return [];
@@ -715,7 +944,7 @@ export default function App() {
 
     groups.push(unassignedGroup);
     return groups.filter((g) => g.studentsList.length > 0);
-  }, [students, classes, sortMode, searchQuery]);
+  }, [students, classes, sortMode, searchQuery, selectedTagFilter]);
 
   // --- Calendar Date Change Handlers ---
   const handleMainDateChange = (year: number, month: number) => {
@@ -1548,9 +1777,70 @@ export default function App() {
           </div>
         </section>
 
-        {/* Row 1: Add Student */}
+        {/* Tag Management */}
         <section className="bg-white border border-slate-200/80 rounded-2xl p-5 shadow-xs">
-          <h2 className="text-sm font-bold text-slate-500 mb-3 flex items-center gap-1.5 uppercase tracking-wider">
+          <h2 className="text-sm font-bold text-slate-500 mb-4 flex items-center gap-1.5 uppercase tracking-wider">
+            <Tag className="w-4 h-4 text-indigo-500" />
+            태그 관리
+          </h2>
+          <div className="flex gap-2 mb-4">
+            <input
+              id="tag-name-input"
+              type="text"
+              maxLength={MAX_TAG_LENGTH}
+              value={newTagInput}
+              onChange={(e) => setNewTagInput(e.target.value)}
+              placeholder="새 태그 이름을 입력해 주세요 (예: 보강, 월수금, 내신)"
+              onKeyDown={(e) => {
+                if (e.key === "Enter" && !e.nativeEvent.isComposing) {
+                  e.preventDefault();
+                  handleAddGlobalTag();
+                }
+              }}
+              className="flex-1 border border-slate-200 hover:border-slate-300 focus:border-indigo-500 focus:ring-1 focus:ring-indigo-500 rounded-xl py-2.5 px-3.5 text-sm bg-white outline-none transition-colors"
+            />
+            <button
+              id="add-tag-btn"
+              type="button"
+              onClick={handleAddGlobalTag}
+              className="bg-slate-900 hover:bg-slate-800 text-white font-semibold text-sm px-5 py-2.5 rounded-xl transition-colors cursor-pointer shrink-0"
+            >
+              추가
+            </button>
+          </div>
+
+          <div id="tag-chips-list" className="flex flex-wrap gap-2">
+            {tags.length === 0 ? (
+              <div className="w-full text-center py-3 text-slate-400 text-xs font-medium">
+                등록된 태그가 없습니다. 위에서 태그를 추가하거나 학생 등록·선택 시 바로 만들 수 있습니다.
+              </div>
+            ) : (
+              tags.map((tag) => (
+                <div
+                  key={tag}
+                  className="flex items-center gap-1.5 border border-indigo-200 rounded-full py-1.5 pl-3 pr-1.5 bg-indigo-50/60"
+                >
+                  <span className="text-xs font-bold text-indigo-700">#{tag}</span>
+                  <span className="text-[10px] font-bold text-indigo-400">
+                    {tagCounts.counts[tag] || 0}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => handleDeleteGlobalTag(tag)}
+                    className="p-0.5 hover:bg-indigo-100 rounded-full text-indigo-400 hover:text-rose-500 transition-colors cursor-pointer"
+                    title="태그 삭제"
+                  >
+                    <X className="w-3 h-3" />
+                  </button>
+                </div>
+              ))
+            )}
+          </div>
+        </section>
+
+        {/* Row 1: Add Student */}
+        <section className="bg-white border border-slate-200/80 rounded-2xl p-5 shadow-xs space-y-3">
+          <h2 className="text-sm font-bold text-slate-500 flex items-center gap-1.5 uppercase tracking-wider">
             <UserPlus className="w-4 h-4 text-indigo-500" />
             학생 등록
           </h2>
@@ -1589,11 +1879,62 @@ export default function App() {
               </button>
             </div>
           </div>
+
+          {/* Optional Tag Picker for New Student */}
+          <div className="bg-slate-50/80 border border-slate-100 rounded-xl p-3 space-y-2">
+            <div className="flex flex-wrap items-center gap-1.5">
+              <span className="text-[11px] font-bold text-slate-500 flex items-center gap-1 mr-1">
+                <Tag className="w-3 h-3 text-indigo-500" />
+                태그 (선택)
+              </span>
+              {tags.map((tag) => {
+                const isActive = newStudentTags.includes(tag);
+                return (
+                  <button
+                    key={tag}
+                    type="button"
+                    onClick={() => handleToggleNewStudentTag(tag)}
+                    className={`text-[11px] font-bold px-2 py-0.5 rounded-md border transition-colors cursor-pointer ${
+                      isActive
+                        ? "bg-indigo-600 text-white border-indigo-600"
+                        : "bg-white text-slate-600 border-slate-200 hover:border-indigo-300 hover:text-indigo-600"
+                    }`}
+                  >
+                    #{tag}
+                  </button>
+                );
+              })}
+              <div className="flex items-center gap-1">
+                <input
+                  id="new-student-tag-input"
+                  type="text"
+                  maxLength={MAX_TAG_LENGTH}
+                  value={newStudentTagInput}
+                  onChange={(e) => setNewStudentTagInput(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter" && !e.nativeEvent.isComposing) {
+                      e.preventDefault();
+                      handleAddTagToNewStudent();
+                    }
+                  }}
+                  placeholder="새 태그 입력..."
+                  className="w-28 text-[11px] border border-slate-200 focus:border-indigo-500 focus:ring-1 focus:ring-indigo-500 rounded-md py-1 px-2 bg-white outline-none"
+                />
+                <button
+                  type="button"
+                  onClick={handleAddTagToNewStudent}
+                  className="text-[11px] font-bold px-2 py-1 rounded-md bg-slate-200 hover:bg-slate-300 text-slate-700 transition-colors cursor-pointer"
+                >
+                  +
+                </button>
+              </div>
+            </div>
+          </div>
         </section>
 
         {/* Row 2: Search & Filter */}
-        <section className="bg-white border border-slate-200/80 rounded-2xl p-5 shadow-xs">
-          <h2 className="text-sm font-bold text-slate-500 mb-3 flex items-center gap-1.5 uppercase tracking-wider">
+        <section className="bg-white border border-slate-200/80 rounded-2xl p-5 shadow-xs space-y-3">
+          <h2 className="text-sm font-bold text-slate-500 flex items-center gap-1.5 uppercase tracking-wider">
             <Search className="w-4 h-4 text-indigo-500" />
             학생 검색 및 정렬
           </h2>
@@ -1622,6 +1963,56 @@ export default function App() {
               </select>
             </div>
           </div>
+
+          {/* Tag Filter Bar */}
+          {(tags.length > 0 || tagCounts.untagged > 0) && (
+            <div className="flex flex-wrap items-center gap-1.5 pt-2 border-t border-slate-100">
+              <span className="text-[11px] font-bold text-slate-400 flex items-center gap-1 mr-1">
+                <Tag className="w-3 h-3" />
+                태그 필터
+              </span>
+              <button
+                type="button"
+                onClick={() => setSelectedTagFilter("")}
+                className={`text-xs font-bold px-2.5 py-1 rounded-lg border transition-colors cursor-pointer ${
+                  selectedTagFilter === ""
+                    ? "bg-slate-900 text-white border-slate-900"
+                    : "bg-slate-50 text-slate-600 border-slate-200 hover:bg-slate-100"
+                }`}
+              >
+                전체 ({students.length})
+              </button>
+              {tags.map((tag) => (
+                <button
+                  key={tag}
+                  type="button"
+                  onClick={() => setSelectedTagFilter(selectedTagFilter === tag ? "" : tag)}
+                  className={`text-xs font-bold px-2.5 py-1 rounded-lg border transition-colors cursor-pointer ${
+                    selectedTagFilter === tag
+                      ? "bg-indigo-600 text-white border-indigo-600 shadow-xs"
+                      : "bg-indigo-50/50 text-indigo-700 border-indigo-200/80 hover:bg-indigo-100"
+                  }`}
+                >
+                  #{tag} ({tagCounts.counts[tag] || 0})
+                </button>
+              ))}
+              {tags.length > 0 && (
+                <button
+                  type="button"
+                  onClick={() =>
+                    setSelectedTagFilter(selectedTagFilter === "__none__" ? "" : "__none__")
+                  }
+                  className={`text-xs font-bold px-2.5 py-1 rounded-lg border transition-colors cursor-pointer ${
+                    selectedTagFilter === "__none__"
+                      ? "bg-slate-700 text-white border-slate-700"
+                      : "bg-white text-slate-500 border-slate-200 hover:bg-slate-50"
+                  }`}
+                >
+                  태그 없음 ({tagCounts.untagged})
+                </button>
+              )}
+            </div>
+          )}
         </section>
 
         {/* Row 3: Student Grid & List Controls */}
@@ -1691,8 +2082,26 @@ export default function App() {
                   아직 등록된 학생이 없습니다. 위에서 등록해 보세요!
                 </div>
               ) : sortedStudents.length === 0 ? (
-                <div className="bg-white border border-slate-200/80 rounded-2xl py-12 text-center text-slate-400 text-sm font-medium">
-                  검색 결과가 없습니다.
+                <div className="bg-white border border-slate-200/80 rounded-2xl py-12 text-center space-y-2">
+                  <p className="text-slate-400 text-sm font-medium">
+                    {selectedTagFilter
+                      ? selectedTagFilter === "__none__"
+                        ? "태그가 없는 학생이 없습니다."
+                        : `"#${selectedTagFilter}" 태그가 붙은 학생이 없습니다.`
+                      : "검색 결과가 없습니다."}
+                  </p>
+                  {(searchQuery || selectedTagFilter) && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setSearchQuery("");
+                        setSelectedTagFilter("");
+                      }}
+                      className="text-xs font-bold text-indigo-600 hover:underline cursor-pointer"
+                    >
+                      필터 초기화
+                    </button>
+                  )}
                 </div>
               ) : sortMode === "class" ? (
                 /* Sorted by Class Groups */
@@ -1849,6 +2258,19 @@ export default function App() {
                     수업 배정 (달력)
                   </button>
                 )}
+
+                <button
+                  id="bulk-action-tags"
+                  type="button"
+                  onClick={() => {
+                    setBulkNewTagInput("");
+                    setIsBulkTagModalOpen(true);
+                  }}
+                  className="text-xs font-bold px-2.5 py-2.5 sm:px-3.5 sm:py-2 bg-violet-600 hover:bg-violet-500 text-white rounded-xl transition-colors cursor-pointer flex items-center justify-center text-center gap-1"
+                >
+                  <Tag className="w-3.5 h-3.5" />
+                  태그 관리
+                </button>
 
                 <button
                   id="bulk-action-delete"
@@ -2070,6 +2492,87 @@ export default function App() {
 
             {/* Scrollable Content Container */}
             <div className="flex-1 overflow-y-auto py-3 pr-1.5 space-y-4 min-h-0">
+              {/* Student Tags Editor */}
+              <div className="bg-indigo-50/40 border border-indigo-100 rounded-xl p-3 space-y-2">
+                <label className="text-[11px] font-bold text-slate-600 uppercase tracking-wider flex items-center gap-1.5">
+                  <Tag className="w-3.5 h-3.5 text-indigo-500" />
+                  학생 태그
+                </label>
+
+                {/* Attached tags */}
+                <div className="flex flex-wrap gap-1.5 min-h-[24px]">
+                  {activeStudent.tags && activeStudent.tags.length > 0 ? (
+                    activeStudent.tags.map((tag) => (
+                      <span
+                        key={tag}
+                        className="inline-flex items-center gap-1 text-[11px] font-bold px-2 py-0.5 rounded-md bg-indigo-600 text-white"
+                      >
+                        #{tag}
+                        <button
+                          type="button"
+                          onClick={() => handleToggleStudentTag(activeStudent.id, tag)}
+                          className="hover:bg-indigo-500 rounded-full p-0.5 cursor-pointer"
+                          title="태그 제거"
+                        >
+                          <X className="w-2.5 h-2.5" />
+                        </button>
+                      </span>
+                    ))
+                  ) : (
+                    <span className="text-[11px] text-slate-400 font-medium">
+                      아직 붙은 태그가 없습니다.
+                    </span>
+                  )}
+                </div>
+
+                {/* Available existing tags */}
+                {tags.some((t) => !(activeStudent.tags || []).includes(t)) && (
+                  <div className="flex flex-wrap items-center gap-1 pt-1.5 border-t border-indigo-100/70">
+                    <span className="text-[10px] font-bold text-slate-400 mr-0.5">
+                      기존 태그:
+                    </span>
+                    {tags
+                      .filter((t) => !(activeStudent.tags || []).includes(t))
+                      .map((tag) => (
+                        <button
+                          key={tag}
+                          type="button"
+                          onClick={() => handleToggleStudentTag(activeStudent.id, tag)}
+                          className="text-[10px] font-bold px-2 py-0.5 rounded-md bg-white border border-indigo-200 text-indigo-600 hover:bg-indigo-50 transition-colors cursor-pointer"
+                        >
+                          + #{tag}
+                        </button>
+                      ))}
+                  </div>
+                )}
+
+                {/* Add new tag directly */}
+                <div className="flex gap-1.5 pt-1">
+                  <input
+                    id="student-modal-tag-input"
+                    type="text"
+                    maxLength={MAX_TAG_LENGTH}
+                    value={studentModalTagInput}
+                    onChange={(e) => setStudentModalTagInput(e.target.value)}
+                    onKeyDown={(e) => {
+                      if (e.key === "Enter" && !e.nativeEvent.isComposing) {
+                        e.preventDefault();
+                        handleAddNewTagToStudent(activeStudent.id);
+                      }
+                    }}
+                    placeholder="새 태그 만들고 바로 붙이기..."
+                    className="flex-1 text-xs border border-slate-200 focus:border-indigo-500 focus:ring-1 focus:ring-indigo-500 rounded-lg py-1.5 px-2.5 bg-white outline-none"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => handleAddNewTagToStudent(activeStudent.id)}
+                    className="px-3 py-1.5 bg-slate-900 hover:bg-slate-800 text-white rounded-lg text-xs font-bold transition-colors cursor-pointer shrink-0"
+                  >
+                    추가
+                  </button>
+                </div>
+              </div>
+
               {/* Modal Calendar */}
               {activeStudent.classId && (
                 <div className="bg-slate-50 border border-slate-200/60 rounded-xl p-3 flex flex-col gap-1.5">
@@ -2408,7 +2911,7 @@ export default function App() {
               {/* Class Color Grid */}
               <div className="space-y-1.5">
                 <label className="text-xs font-bold text-slate-500">반 색상 선택</label>
-                <div className="grid grid-cols-5 gap-2.5 p-2.5 bg-slate-50 border border-slate-100 rounded-xl">
+                <div className="grid grid-cols-5 gap-2.5 p-3 bg-slate-50 border border-slate-150 rounded-xl justify-items-center">
                   {SELECTABLE_COLORS.map((cOption) => {
                     const isSelected = editingClassColor === cOption.color;
                     return (
@@ -2416,18 +2919,17 @@ export default function App() {
                         key={cOption.name}
                         type="button"
                         onClick={() => setEditingClassColor(cOption.color)}
-                        className="flex flex-col items-center gap-1 p-1 rounded-lg hover:bg-white transition-colors cursor-pointer"
+                        className="p-1.5 rounded-full hover:bg-white transition-all cursor-pointer flex items-center justify-center"
                         title={cOption.name}
                       >
                         <span
                           className={`w-6 h-6 rounded-full flex items-center justify-center transition-all ${
-                            isSelected ? "ring-2 ring-indigo-500 ring-offset-2 scale-110 shadow-sm" : "hover:scale-105"
+                            isSelected ? "ring-2 ring-indigo-500 ring-offset-2 scale-110 shadow-md" : "hover:scale-110 shadow-2xs"
                           }`}
                           style={{ backgroundColor: cOption.color }}
                         >
                           {isSelected && <Check className="w-3.5 h-3.5 text-white stroke-[3.5px]" />}
                         </span>
-                        <span className="text-[10px] font-bold text-slate-500 mt-0.5">{cOption.name}</span>
                       </button>
                     );
                   })}
@@ -2462,6 +2964,165 @@ export default function App() {
                 className="flex-1 bg-indigo-600 hover:bg-indigo-700 text-white py-2.5 px-3.5 rounded-xl text-xs font-bold transition-colors cursor-pointer shadow-sm"
               >
                 저장
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Bulk Tag Management Modal */}
+      {isBulkTagModalOpen && (
+        <div
+          id="bulk-tag-modal"
+          className="fixed inset-0 bg-slate-950/40 backdrop-blur-xs flex items-center justify-center p-4 z-50 animate-in fade-in duration-200"
+          onClick={() => setIsBulkTagModalOpen(false)}
+        >
+          <div
+            className="w-full max-w-md max-h-[85vh] flex flex-col bg-white rounded-2xl shadow-2xl p-5 border border-slate-100 relative animate-in zoom-in-95 duration-200"
+            onClick={(e) => e.stopPropagation()}
+          >
+            {/* Modal Header */}
+            <div className="flex items-center justify-between border-b border-slate-100 pb-3 shrink-0">
+              <div className="flex items-center gap-2">
+                <div className="w-8 h-8 rounded-full bg-violet-50 flex items-center justify-center text-violet-600">
+                  <Tag className="w-4 h-4" />
+                </div>
+                <div>
+                  <h3 className="font-bold text-slate-900 text-sm sm:text-base">
+                    선택 학생 태그 관리
+                  </h3>
+                  <p className="text-[10px] text-slate-400 font-medium">
+                    선택된 {selectedStudentIds.size}명의 학생에 태그를 붙이거나 제거합니다.
+                  </p>
+                </div>
+              </div>
+              <button
+                id="bulk-tag-close-btn"
+                type="button"
+                onClick={() => setIsBulkTagModalOpen(false)}
+                className="p-1.5 hover:bg-slate-100 rounded-full text-slate-400 hover:text-slate-600 transition-colors cursor-pointer"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            {/* Scrollable Body */}
+            <div className="flex-1 overflow-y-auto py-4 space-y-4 min-h-0">
+              {/* Target Students Preview */}
+              <div className="bg-slate-50 border border-slate-100 rounded-xl p-3 space-y-1.5">
+                <div className="text-[11px] font-bold text-slate-500 uppercase tracking-wider">
+                  대상 학생 ({selectedStudentIds.size}명)
+                </div>
+                <div className="max-h-20 overflow-y-auto text-xs font-semibold text-slate-700">
+                  {Array.from(selectedStudentIds)
+                    .map((id) => students.find((s) => s.id === id)?.name)
+                    .filter(Boolean)
+                    .join(", ")}
+                </div>
+              </div>
+
+              {/* Create & Attach New Tag */}
+              <div className="space-y-1.5">
+                <label className="text-xs font-bold text-slate-600">
+                  새 태그 만들어서 모두에게 붙이기
+                </label>
+                <div className="flex gap-2">
+                  <input
+                    id="bulk-new-tag-input"
+                    type="text"
+                    maxLength={MAX_TAG_LENGTH}
+                    value={bulkNewTagInput}
+                    onChange={(e) => setBulkNewTagInput(e.target.value)}
+                    onKeyDown={(e) => {
+                      if (e.key === "Enter" && !e.nativeEvent.isComposing) {
+                        e.preventDefault();
+                        handleAddNewTagToSelected();
+                      }
+                    }}
+                    placeholder="새 태그 이름 입력..."
+                    className="flex-1 border border-slate-200 focus:border-indigo-500 focus:ring-1 focus:ring-indigo-500 rounded-xl py-2 px-3 text-xs bg-white outline-none"
+                  />
+                  <button
+                    type="button"
+                    onClick={handleAddNewTagToSelected}
+                    className="bg-indigo-600 hover:bg-indigo-700 text-white px-3.5 py-2 rounded-xl text-xs font-bold transition-colors cursor-pointer shrink-0"
+                  >
+                    붙이기
+                  </button>
+                </div>
+              </div>
+
+              {/* Existing Tags List */}
+              <div className="space-y-2">
+                <label className="text-xs font-bold text-slate-600">
+                  기존 태그 붙이기 / 빼기
+                </label>
+                {tags.length === 0 ? (
+                  <p className="text-xs text-slate-400 py-4 text-center bg-slate-50 rounded-xl border border-dashed border-slate-200">
+                    등록된 태그가 없습니다. 위에서 새 태그를 만들어 붙여 보세요.
+                  </p>
+                ) : (
+                  <div className="space-y-1.5">
+                    {tags.map((tag) => {
+                      const selectedList = Array.from(selectedStudentIds)
+                        .map((id) => students.find((s) => s.id === id))
+                        .filter((s): s is Student => !!s);
+                      const appliedCount = selectedList.filter((s) =>
+                        (s.tags || []).includes(tag)
+                      ).length;
+                      const allApplied =
+                        selectedList.length > 0 && appliedCount === selectedList.length;
+                      const noneApplied = appliedCount === 0;
+
+                      return (
+                        <div
+                          key={tag}
+                          className="flex items-center justify-between gap-2 p-2.5 rounded-xl border border-slate-200 bg-white"
+                        >
+                          <div className="min-w-0">
+                            <span className="text-xs font-bold text-indigo-700">
+                              #{tag}
+                            </span>
+                            <span className="ml-2 text-[10px] font-bold text-slate-400">
+                              {appliedCount}/{selectedList.length}명 적용됨
+                            </span>
+                          </div>
+                          <div className="flex items-center gap-1.5 shrink-0">
+                            {!allApplied && (
+                              <button
+                                type="button"
+                                onClick={() => handleApplyTagToSelected(tag)}
+                                className="text-[11px] font-bold px-2.5 py-1 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white transition-colors cursor-pointer"
+                              >
+                                {noneApplied ? "붙이기" : "모두 붙이기"}
+                              </button>
+                            )}
+                            {!noneApplied && (
+                              <button
+                                type="button"
+                                onClick={() => handleRemoveTagFromSelected(tag)}
+                                className="text-[11px] font-bold px-2.5 py-1 rounded-lg bg-rose-50 hover:bg-rose-100 text-rose-600 border border-rose-200 transition-colors cursor-pointer"
+                              >
+                                {allApplied ? "빼기" : "모두 빼기"}
+                              </button>
+                            )}
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
+              </div>
+            </div>
+
+            {/* Footer */}
+            <div className="pt-3 border-t border-slate-100 shrink-0">
+              <button
+                type="button"
+                onClick={() => setIsBulkTagModalOpen(false)}
+                className="w-full py-2.5 bg-slate-900 hover:bg-slate-800 text-white rounded-xl text-xs font-bold transition-colors cursor-pointer"
+              >
+                완료
               </button>
             </div>
           </div>
