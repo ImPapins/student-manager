@@ -35,6 +35,7 @@ export interface CloudUserData {
   classes: any[];
   mainSelections: Record<string, any>;
   tags?: string[];
+  selectedTagFilter?: string;
   updatedAt: string;
 }
 

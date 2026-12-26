@@ -181,9 +181,10 @@ export default function App() {
       students,
       mainSelections,
       classes,
-      tags
+      tags,
+      selectedTagFilter
     });
-  }, [students, mainSelections, classes, tags]);
+  }, [students, mainSelections, classes, tags, selectedTagFilter]);
 
   const hasUnsavedChanges = useMemo(() => {
     if (!currentUser) return false;
@@ -235,6 +236,12 @@ export default function App() {
       return;
     }
 
+    const resolveSavedTagFilter = (savedFilter: unknown, loadedTags: string[]): string => {
+      if (typeof savedFilter !== "string" || !savedFilter) return "";
+      if (savedFilter === "__none__") return loadedTags.length > 0 ? "__none__" : "";
+      return loadedTags.includes(savedFilter) ? savedFilter : "";
+    };
+
     // 1. Load locally first for instant display
     let localData: any = null;
     try {
@@ -246,15 +253,18 @@ export default function App() {
         const loadedClasses = localData.classes || DEFAULT_CLASSES;
         const loadedMainSelections = localData.mainSelections || {};
         const loadedTags = mergeUniqueTags(localData.tags, loadedStudents);
+        const loadedTagFilter = resolveSavedTagFilter(localData.selectedTagFilter, loadedTags);
         setStudents(loadedStudents);
         setClasses(loadedClasses);
         setMainSelections(loadedMainSelections);
         setTags(loadedTags);
+        setSelectedTagFilter(loadedTagFilter);
         setLastSavedState(JSON.stringify({
           students: loadedStudents,
           mainSelections: loadedMainSelections,
           classes: loadedClasses,
-          tags: loadedTags
+          tags: loadedTags,
+          selectedTagFilter: loadedTagFilter
         }));
       } else {
         // Try migrating legacy data
@@ -265,19 +275,23 @@ export default function App() {
           const loadedClasses = localData.classes || DEFAULT_CLASSES;
           const loadedMainSelections = localData.mainSelections || {};
           const loadedTags = mergeUniqueTags(localData.tags, loadedStudents);
+          const loadedTagFilter = resolveSavedTagFilter(localData.selectedTagFilter, loadedTags);
           setStudents(loadedStudents);
           setClasses(loadedClasses);
           setMainSelections(loadedMainSelections);
           setTags(loadedTags);
+          setSelectedTagFilter(loadedTagFilter);
           setLastSavedState(JSON.stringify({
             students: loadedStudents,
             mainSelections: loadedMainSelections,
             classes: loadedClasses,
-            tags: loadedTags
+            tags: loadedTags,
+            selectedTagFilter: loadedTagFilter
           }));
         } else {
           setClasses(DEFAULT_CLASSES);
           setTags([]);
+          setSelectedTagFilter("");
         }
       }
     } catch (e) {
@@ -294,17 +308,20 @@ export default function App() {
           const loadedClasses = cloudData.classes || DEFAULT_CLASSES;
           const loadedMainSelections = cloudData.mainSelections || {};
           const loadedTags = mergeUniqueTags(cloudData.tags, loadedStudents);
+          const loadedTagFilter = resolveSavedTagFilter(cloudData.selectedTagFilter, loadedTags);
 
           setStudents(loadedStudents);
           setClasses(loadedClasses);
           setMainSelections(loadedMainSelections);
           setTags(loadedTags);
+          setSelectedTagFilter(loadedTagFilter);
           
           const fullData = {
             students: loadedStudents,
             mainSelections: loadedMainSelections,
             classes: loadedClasses,
-            tags: loadedTags
+            tags: loadedTags,
+            selectedTagFilter: loadedTagFilter
           };
           setLastSavedState(JSON.stringify(fullData));
           
@@ -315,11 +332,13 @@ export default function App() {
           // If no cloud data exists yet but we have local data, automatically upload it
           if (localData) {
             const loadedStudents = localData.students || [];
+            const loadedTags = mergeUniqueTags(localData.tags, loadedStudents);
             await saveCloudData(currentUser, {
               students: loadedStudents,
               classes: localData.classes || DEFAULT_CLASSES,
               mainSelections: localData.mainSelections || {},
-              tags: mergeUniqueTags(localData.tags, loadedStudents)
+              tags: loadedTags,
+              selectedTagFilter: resolveSavedTagFilter(localData.selectedTagFilter, loadedTags)
             });
           }
         }
@@ -470,7 +489,8 @@ export default function App() {
       students,
       mainSelections,
       classes,
-      tags
+      tags,
+      selectedTagFilter
     };
 
     // 1. Save locally first
